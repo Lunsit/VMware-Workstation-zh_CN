@@ -3,7 +3,9 @@
 param(
     [switch]$Elevated,
     [string]$JobFile,
-    [string]$ResultFile
+    [string]$ResultFile,
+    [switch]$Auto,
+    [switch]$DryRun
 )
 
 Set-StrictMode -Version 2.0
@@ -430,12 +432,13 @@ if ($Elevated) {
     exit $exitCode
 }
 
-Write-Title 'VMware Workstation 简体中文汉化恢复'
+Write-Title $(if ($Auto) { 'VMware Workstation 一键恢复原版英文' } else { 'VMware Workstation 简体中文汉化恢复' })
 Write-Host '从部署备份中恢复原文件、托盘程序和默认语言设置。' -ForegroundColor Gray
 
 $backupRoot = Join-Path $ScriptRoot 'backup'
 if (-not (Test-Path -LiteralPath $backupRoot)) {
     Write-Host '未找到 backup 目录，没有可恢复的备份。' -ForegroundColor Yellow
+    Write-Host '如您之前为手动汉化，删除安装目录下的 messages\zh_CN 文件夹并清除 %APPDATA%\VMware\preferences.ini 中的 pref.locale 行即可恢复英文。' -ForegroundColor Gray
     return
 }
 $backupDirs = @(
@@ -448,29 +451,34 @@ if ($backupDirs.Count -eq 0) {
     return
 }
 
-Write-Host ''
-Write-Host '可用备份（最新在前）：'
-for ($i = 0; $i -lt $backupDirs.Count; $i++) {
-    $info = Read-ManifestFile (Join-Path $backupDirs[$i].FullName 'manifest.json')
-    $title = [string](Get-ObjValue $info 'packageTitle' '未知包')
-    $version = [string](Get-ObjValue $info 'installVersion' '')
-    $path = [string](Get-ObjValue $info 'installPath' '')
-    $state = if ([bool](Get-ObjValue $info 'success' $false)) { '部署成功' } else { '部署未完成' }
-    Write-Host ('  [{0}] {1}  {2}  {3}  {4}' -f ($i + 1), $backupDirs[$i].Name, $title, $version, $state)
-    Write-Host ('      {0}' -f $path) -ForegroundColor Gray
-}
-
 $selected = $null
-while ($true) {
-    $answer = Read-Host "请选择要恢复的备份 [1-$($backupDirs.Count)]（默认 1，输入 q 退出）"
-    if ($answer -match '^\s*q\s*$') { Write-Host '已取消。'; return }
-    if ([string]::IsNullOrWhiteSpace($answer)) { $answer = '1' }
-    $index = 0
-    if ([int]::TryParse($answer, [ref]$index) -and $index -ge 1 -and $index -le $backupDirs.Count) {
-        $selected = $backupDirs[$index - 1]
-        break
+if ($Auto) {
+    $selected = $backupDirs[0]
+    Write-Host "已自动选择最新备份: $($selected.Name)" -ForegroundColor Green
+} else {
+    Write-Host ''
+    Write-Host '可用备份（最新在前）：'
+    for ($i = 0; $i -lt $backupDirs.Count; $i++) {
+        $info = Read-ManifestFile (Join-Path $backupDirs[$i].FullName 'manifest.json')
+        $title = [string](Get-ObjValue $info 'packageTitle' '未知包')
+        $version = [string](Get-ObjValue $info 'installVersion' '')
+        $path = [string](Get-ObjValue $info 'installPath' '')
+        $state = if ([bool](Get-ObjValue $info 'success' $false)) { '部署成功' } else { '部署未完成' }
+        Write-Host ('  [{0}] {1}  {2}  {3}  {4}' -f ($i + 1), $backupDirs[$i].Name, $title, $version, $state)
+        Write-Host ('      {0}' -f $path) -ForegroundColor Gray
     }
-    Write-Host '输入无效，请重试。' -ForegroundColor Yellow
+
+    while ($true) {
+        $answer = Read-Host "请选择要恢复的备份 [1-$($backupDirs.Count)]（默认 1，输入 q 退出）"
+        if ($answer -match '^\s*q\s*$') { Write-Host '已取消。'; return }
+        if ([string]::IsNullOrWhiteSpace($answer)) { $answer = '1' }
+        $index = 0
+        if ([int]::TryParse($answer, [ref]$index) -and $index -ge 1 -and $index -le $backupDirs.Count) {
+            $selected = $backupDirs[$index - 1]
+            break
+        }
+        Write-Host '输入无效，请重试。' -ForegroundColor Yellow
+    }
 }
 
 $manifest = Read-ManifestFile (Join-Path $selected.FullName 'manifest.json')
@@ -482,6 +490,10 @@ if ($null -eq $manifest) {
 $install = [string](Get-ObjValue $manifest 'installPath' '')
 if (-not (Test-VmwareInstallPath $install)) {
     Write-Host "备份记录的安装目录不可用: $install" -ForegroundColor Yellow
+    if ($Auto) {
+        Write-Host '请运行 restore.ps1 手动指定安装目录。' -ForegroundColor Yellow
+        exit 1
+    }
     $install = Read-InstallPathFromUser
     if ($null -eq $install) { Write-Host '已取消。'; return }
 }
@@ -496,12 +508,26 @@ Write-Host "备份版本: $backupVersion"
 Write-Host "备份目录: $($selected.FullName)"
 if ($backupVersion -and $backupVersion -ne $currentVersion) {
     Write-Host '注意：当前安装版本与备份时不一致。' -ForegroundColor Yellow
+    if ($Auto) {
+        Write-Host '为避免误恢复跨版本文件，一键模式已中止。如需强制恢复请运行 restore.ps1。' -ForegroundColor Yellow
+        exit 1
+    }
     if (-not (Read-YesNo '仍要按该备份恢复吗？' $false)) { Write-Host '已取消。'; return }
 }
 
 $closeVmware = $false
+$vmxCount = @(Get-Process -Name vmware-vmx -ErrorAction SilentlyContinue).Count
 $running = @(Get-Process -Name vmware -ErrorAction SilentlyContinue)
-if ($running.Count -gt 0) {
+if ($Auto) {
+    if ($vmxCount -gt 0) {
+        Write-Host "检测到 $vmxCount 个正在运行的虚拟机，请先关闭虚拟机后再双击恢复。" -ForegroundColor Red
+        exit 1
+    }
+    if ($running.Count -gt 0) {
+        Write-Host '检测到 VMware 主窗口已打开（无运行中虚拟机），将在提权后自动关闭再恢复。' -ForegroundColor Yellow
+        $closeVmware = $true
+    }
+} elseif ($running.Count -gt 0) {
     Write-Host '检测到 VMware Workstation 正在运行。' -ForegroundColor Yellow
     Write-Host '恢复前必须关闭 VMware 和所有虚拟机。' -ForegroundColor Yellow
     $closeVmware = Read-YesNo '是否结束 VMware 进程并继续？' $false
@@ -518,7 +544,14 @@ Write-Host "  安装目录 : $install"
 Write-Host "  备份目录 : $($selected.FullName)"
 Write-Host "  托盘程序 : $(if ($replaceTray) { '恢复部署前的文件' } else { '未由本工具修改' })"
 Write-Host "  默认语言 : 恢复部署前的 pref.locale 设置"
-if (-not (Read-YesNo '确认继续并请求管理员权限？' $true)) { Write-Host '已取消。'; return }
+if ($DryRun) {
+    Write-Host ''
+    Write-Host '[DryRun] 演练模式校验通过，未修改任何文件。' -ForegroundColor Green
+    return
+}
+if (-not $Auto) {
+    if (-not (Read-YesNo '确认继续并请求管理员权限？' $true)) { Write-Host '已取消。'; return }
+}
 
 $job = @{
     backupDir   = $selected.FullName

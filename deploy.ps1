@@ -3,7 +3,10 @@
 param(
     [switch]$Elevated,
     [string]$JobFile,
-    [string]$ResultFile
+    [string]$ResultFile,
+    [switch]$Auto,
+    [switch]$WithTray,
+    [switch]$DryRun
 )
 
 Set-StrictMode -Version 2.0
@@ -692,9 +695,9 @@ if ($Elevated) {
     exit $exitCode
 }
 
-Write-Title 'VMware Workstation 简体中文汉化部署'
-Write-Host '本工具会安装简体中文资源，并将默认启动语言设为中文。' -ForegroundColor Gray
-Write-Host '部署前会自动备份原有文件，可使用 restore.ps1 还原。' -ForegroundColor Gray
+Write-Title $(if ($Auto) { 'VMware Workstation 傻瓜式一键汉化（自动适配 17.x / 26H1u1）' } else { 'VMware Workstation 简体中文汉化部署' })
+Write-Host '本工具会自动安装简体中文资源，并将默认启动语言设为中文。' -ForegroundColor Gray
+Write-Host '部署前会自动备份原有文件，随时可双击“一键恢复英文.bat”或运行 restore.ps1 还原。' -ForegroundColor Gray
 
 $appInfo = Select-InstallPath
 if ($null -eq $appInfo) { Write-Host '已取消。'; return }
@@ -709,105 +712,150 @@ if (@($packages | Where-Object { $_.Available }).Count -eq 0) {
 }
 
 $defaultIndex = 0
+$archMatchedIndex = 0
 for ($i = 0; $i -lt $packages.Count; $i++) {
     $item = $packages[$i]
     $archOk = $item.Available -and ($item.Machine -eq $appInfo.Machine)
     $majorOk = $item.ExpectMajor -eq $appInfo.Major
-    if ($archOk -and $majorOk) { $defaultIndex = $i + 1; break }
-    if ($archOk -and $defaultIndex -eq 0) { $defaultIndex = $i + 1 }
+    if ($archOk -and $majorOk) { $defaultIndex = $i + 1; $archMatchedIndex = $i + 1; break }
+    if ($archOk -and $archMatchedIndex -eq 0) { $archMatchedIndex = $i + 1 }
 }
-if ($defaultIndex -eq 0) { $defaultIndex = 1 }
-
-Write-Host ''
-Write-Host '可用的汉化包：'
-for ($i = 0; $i -lt $packages.Count; $i++) {
-    $item = $packages[$i]
-    $notes = @()
-    if (-not $item.Available) {
-        $notes += $item.Status
-    } else {
-        $notes += (Get-ArchName $item.Machine)
-        if ($item.Machine -ne $appInfo.Machine) {
-            $notes += '架构不匹配'
-        } elseif ($item.ExpectMajor -ne $appInfo.Major) {
-            $notes += "面向 $($item.ExpectMajor).x，当前为 $($appInfo.Major).x"
-        } elseif ($item.BuildHint -and -not ([string]$appInfo.Version).Contains([string]$item.BuildHint)) {
-            $notes += "基于构建 $($item.BuildHint)，当前版本不同"
-        } else {
-            $notes += '兼容'
-        }
-    }
-    $mark = if (($i + 1) -eq $defaultIndex) { '（推荐）' } else { '' }
-    Write-Host ('  [{0}] {1}{2}' -f ($i + 1), $item.Title, $mark) -ForegroundColor White
-    Write-Host ('      {0}；{1}' -f $item.Description, ($notes -join '；')) -ForegroundColor Gray
-}
+if ($defaultIndex -eq 0) { $defaultIndex = $archMatchedIndex }
 
 $selectedPackage = $null
-while ($true) {
-    $answer = Read-Host "请选择汉化包 [1-$($packages.Count)]（默认 $defaultIndex，输入 q 退出）"
-    if ($answer -match '^\s*q\s*$') { Write-Host '已取消。'; return }
-    if ([string]::IsNullOrWhiteSpace($answer)) { $answer = [string]$defaultIndex }
-    $index = 0
-    if (-not ([int]::TryParse($answer, [ref]$index) -and $index -ge 1 -and $index -le $packages.Count)) {
-        Write-Host '输入无效，请重试。' -ForegroundColor Yellow
-        continue
-    }
-    $item = $packages[$index - 1]
-    if (-not $item.Available) {
-        Write-Host ('该汉化包不可用: ' + $item.Status) -ForegroundColor Yellow
-        continue
-    }
-    if ($item.Machine -ne $appInfo.Machine) {
-        Write-Host ('该汉化包为 {0}，当前程序为 {1}，无法混用。' -f (Get-ArchName $item.Machine), (Get-ArchName $appInfo.Machine)) -ForegroundColor Yellow
-        continue
-    }
-    if ($item.ExpectMajor -ne $appInfo.Major) {
-        Write-Host ('注意：该汉化包面向 {0}.x，当前安装为 {1}。' -f $item.ExpectMajor, $appInfo.Version) -ForegroundColor Yellow
-        if (-not (Read-YesNo '版本不一致，仍要继续吗？' $false)) { continue }
-    } elseif ($item.BuildHint -and -not ([string]$appInfo.Version).Contains([string]$item.BuildHint)) {
-        Write-Host ('注意：该汉化包基于构建 {0}，当前安装为 {1}，可能有少量文本差异。' -f $item.BuildHint, $appInfo.Version) -ForegroundColor Yellow
-        if (-not (Read-YesNo '仍要继续吗？' $true)) { continue }
-    }
-    $selectedPackage = $item
-    break
-}
-
-$packageDir = Join-Path $ScriptRoot $selectedPackage.Folder
-$hasTray = Test-Path -LiteralPath (Join-Path $packageDir 'vmware-tray.exe') -PathType Leaf
 $replaceTray = $false
-if ($hasTray) {
+
+if ($Auto) {
+    if ($defaultIndex -eq 0) {
+        Write-Host ''
+        Write-Host ('错误：当前 VMware 架构为 {0}（版本 {1}），未找到架构匹配的汉化包，已中止以防损坏程序。' -f (Get-ArchName $appInfo.Machine), $appInfo.Version) -ForegroundColor Red
+        exit 1
+    }
+    $selectedPackage = $packages[$defaultIndex - 1]
+    $packageDir = Join-Path $ScriptRoot $selectedPackage.Folder
+    $hasTray = Test-Path -LiteralPath (Join-Path $packageDir 'vmware-tray.exe') -PathType Leaf
+    $replaceTray = ($hasTray -and [bool]$WithTray)
+
     Write-Host ''
-    $replaceTray = Read-YesNo '是否同时替换托盘程序 vmware-tray.exe（中文托盘菜单和提示）？' $selectedPackage.TrayDefault
+    Write-Host ('自动匹配汉化包: {0}（{1}）' -f $selectedPackage.Title, $selectedPackage.Description) -ForegroundColor Green
+    if ($selectedPackage.ExpectMajor -ne $appInfo.Major) {
+        Write-Host ('提示：该汉化包面向 {0}.x，当前安装为 {1}（架构均为 {2}，可兼容运行，个别新增界面可能保留英文）。' -f $selectedPackage.ExpectMajor, $appInfo.Version, (Get-ArchName $appInfo.Machine)) -ForegroundColor Yellow
+    } elseif ($selectedPackage.BuildHint -and -not ([string]$appInfo.Version).Contains([string]$selectedPackage.BuildHint)) {
+        Write-Host ('提示：该汉化包基于构建 {0}，当前安装为 {1}（架构一致，可正常使用）。' -f $selectedPackage.BuildHint, $appInfo.Version) -ForegroundColor Yellow
+    }
+    Write-Host ('托盘程序策略  : {0}' -f $(if ($replaceTray) { '替换中文托盘' } else { '保留官方原版签名托盘（安全零误报）' })) -ForegroundColor Gray
 } else {
-    Write-Host '该汉化包不包含托盘程序，将保留现有托盘。' -ForegroundColor Gray
+    if ($defaultIndex -eq 0) { $defaultIndex = 1 }
+    Write-Host ''
+    Write-Host '可用的汉化包：'
+    for ($i = 0; $i -lt $packages.Count; $i++) {
+        $item = $packages[$i]
+        $notes = @()
+        if (-not $item.Available) {
+            $notes += $item.Status
+        } else {
+            $notes += (Get-ArchName $item.Machine)
+            if ($item.Machine -ne $appInfo.Machine) {
+                $notes += '架构不匹配'
+            } elseif ($item.ExpectMajor -ne $appInfo.Major) {
+                $notes += "面向 $($item.ExpectMajor).x，当前为 $($appInfo.Major).x"
+            } elseif ($item.BuildHint -and -not ([string]$appInfo.Version).Contains([string]$item.BuildHint)) {
+                $notes += "基于构建 $($item.BuildHint)，当前版本不同"
+            } else {
+                $notes += '兼容'
+            }
+        }
+        $mark = if (($i + 1) -eq $defaultIndex) { '（推荐）' } else { '' }
+        Write-Host ('  [{0}] {1}{2}' -f ($i + 1), $item.Title, $mark) -ForegroundColor White
+        Write-Host ('      {0}；{1}' -f $item.Description, ($notes -join '；')) -ForegroundColor Gray
+    }
+
+    while ($true) {
+        $answer = Read-Host "请选择汉化包 [1-$($packages.Count)]（默认 $defaultIndex，输入 q 退出）"
+        if ($answer -match '^\s*q\s*$') { Write-Host '已取消。'; return }
+        if ([string]::IsNullOrWhiteSpace($answer)) { $answer = [string]$defaultIndex }
+        $index = 0
+        if (-not ([int]::TryParse($answer, [ref]$index) -and $index -ge 1 -and $index -le $packages.Count)) {
+            Write-Host '输入无效，请重试。' -ForegroundColor Yellow
+            continue
+        }
+        $item = $packages[$index - 1]
+        if (-not $item.Available) {
+            Write-Host ('该汉化包不可用: ' + $item.Status) -ForegroundColor Yellow
+            continue
+        }
+        if ($item.Machine -ne $appInfo.Machine) {
+            Write-Host ('该汉化包为 {0}，当前程序为 {1}，无法混用。' -f (Get-ArchName $item.Machine), (Get-ArchName $appInfo.Machine)) -ForegroundColor Yellow
+            continue
+        }
+        if ($item.ExpectMajor -ne $appInfo.Major) {
+            Write-Host ('注意：该汉化包面向 {0}.x，当前安装为 {1}。' -f $item.ExpectMajor, $appInfo.Version) -ForegroundColor Yellow
+            if (-not (Read-YesNo '版本不一致，仍要继续吗？' $false)) { continue }
+        } elseif ($item.BuildHint -and -not ([string]$appInfo.Version).Contains([string]$item.BuildHint)) {
+            Write-Host ('注意：该汉化包基于构建 {0}，当前安装为 {1}，可能有少量文本差异。' -f $item.BuildHint, $appInfo.Version) -ForegroundColor Yellow
+            if (-not (Read-YesNo '仍要继续吗？' $true)) { continue }
+        }
+        $selectedPackage = $item
+        break
+    }
+
+    $packageDir = Join-Path $ScriptRoot $selectedPackage.Folder
+    $hasTray = Test-Path -LiteralPath (Join-Path $packageDir 'vmware-tray.exe') -PathType Leaf
+    if ($hasTray) {
+        Write-Host ''
+        $replaceTray = Read-YesNo '是否同时替换托盘程序 vmware-tray.exe（中文托盘菜单和提示）？' $selectedPackage.TrayDefault
+    } else {
+        Write-Host '该汉化包不包含托盘程序，将保留现有托盘。' -ForegroundColor Gray
+    }
 }
 
 $closeVmware = $false
-$running = @(Get-Process -Name vmware -ErrorAction SilentlyContinue)
-if ($running.Count -gt 0) {
-    Write-Host ''
-    Write-Host '检测到 VMware Workstation 正在运行。' -ForegroundColor Yellow
-    Write-Host '部署前必须关闭 VMware 和所有虚拟机，否则语言文件被占用，且未保存的状态可能丢失。' -ForegroundColor Yellow
-    $closeVmware = Read-YesNo '是否结束 VMware 进程并继续？' $false
-    if (-not $closeVmware) {
-        Write-Host '已取消。请手动关闭 VMware 后重试。'
-        return
-    }
-}
 $vmxCount = @(Get-Process -Name vmware-vmx -ErrorAction SilentlyContinue).Count
-if ($vmxCount -gt 0) {
-    Write-Host "检测到 $vmxCount 个正在运行的虚拟机进程，部署不会结束它们。" -ForegroundColor Yellow
-    Write-Host '建议先关闭虚拟机，避免部署后界面与虚拟机状态不同步。' -ForegroundColor Yellow
-    if (-not (Read-YesNo '仍要继续吗？' $false)) { Write-Host '已取消。'; return }
+$running = @(Get-Process -Name vmware -ErrorAction SilentlyContinue)
+
+if ($Auto) {
+    if ($vmxCount -gt 0) {
+        Write-Host ''
+        Write-Host "检测到 $vmxCount 个正在运行的虚拟机，为保护虚拟机数据安全已暂停。" -ForegroundColor Red
+        Write-Host '请先正常关闭或挂起所有虚拟机，再重新双击“一键汉化.bat”。' -ForegroundColor Yellow
+        exit 1
+    }
+    if ($running.Count -gt 0) {
+        Write-Host '检测到 VMware 主窗口已打开（无运行中虚拟机），将在提权后自动关闭再部署。' -ForegroundColor Yellow
+        $closeVmware = $true
+    }
+} else {
+    if ($running.Count -gt 0) {
+        Write-Host ''
+        Write-Host '检测到 VMware Workstation 正在运行。' -ForegroundColor Yellow
+        Write-Host '部署前必须关闭 VMware 和所有虚拟机，否则语言文件被占用，且未保存的状态可能丢失。' -ForegroundColor Yellow
+        $closeVmware = Read-YesNo '是否结束 VMware 进程并继续？' $false
+        if (-not $closeVmware) {
+            Write-Host '已取消。请手动关闭 VMware 后重试。'
+            return
+        }
+    }
+    if ($vmxCount -gt 0) {
+        Write-Host "检测到 $vmxCount 个正在运行的虚拟机进程，部署不会结束它们。" -ForegroundColor Yellow
+        Write-Host '建议先关闭虚拟机，避免部署后界面与虚拟机状态不同步。' -ForegroundColor Yellow
+        if (-not (Read-YesNo '仍要继续吗？' $false)) { Write-Host '已取消。'; return }
+    }
 }
 
 Write-Host ''
 Write-Host '即将执行：' -ForegroundColor Cyan
 Write-Host "  安装目录 : $($appInfo.Path)"
 Write-Host "  汉化包   : $($selectedPackage.Title)（$($selectedPackage.Description)）"
-Write-Host "  托盘程序 : $(if ($replaceTray) { '替换' } else { '保留' })"
+Write-Host "  托盘程序 : $(if ($replaceTray) { '替换' } else { '保留官方原版' })"
 Write-Host "  备份位置 : $(Join-Path $ScriptRoot 'backup')\<时间戳>"
-if (-not (Read-YesNo '确认继续并请求管理员权限？' $true)) { Write-Host '已取消。'; return }
+if ($DryRun) {
+    Write-Host ''
+    Write-Host '[DryRun] 演练模式校验通过，未修改任何文件。' -ForegroundColor Green
+    return
+}
+if (-not $Auto) {
+    if (-not (Read-YesNo '确认继续并请求管理员权限？' $true)) { Write-Host '已取消。'; return }
+}
 
 $job = @{
     installPath   = $appInfo.Path
