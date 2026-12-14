@@ -1,15 +1,29 @@
-# VMware Workstation 简体中文汉化包
+# VMware Workstation 简体中文汉化包（傻瓜式一键汉化）
 
-为本地 VMware Workstation 部署简体中文资源，支持自动备份与一键恢复。部署和恢复均自动申请管理员权限。
+为本地 VMware Workstation 一键部署简体中文界面，**自动识别 `17.x`（32位）与 `26H1 / 26H1u1`（64位）**并匹配对应汉化包，支持自动备份与一键恢复英文。
+
+## 🚀 零基础傻瓜式使用（双击即用，推荐）
+
+1. 关闭正在运行的虚拟机（如仅开了 VMware 主界面会自动安全关闭）。
+2. 点本页右上角绿色 **`<> Code` → `Download ZIP`** 下载并**完整解压**。
+3. **直接双击运行 `一键汉化.bat`**，在弹出的管理员权限（UAC）窗口点 **“是”**，等待 3 秒提示“部署成功”后重开 VMware 即可！
+
+> **为什么够傻瓜、够安全？**
+> - 自动查找安装路径，无需手动输入任何命令或路径；
+> - 自动读取 `vmware.exe` 的 32/64 位架构与版本号：**17.x（x86）自动选官方 17.6.4 包，26H1 / 26H1u1（x64）自动选 64 位完整汉化包**，防止混用失效；
+> - 一键模式默认仅写入 3 个纯语言资源文件、**保留官方原版签名托盘程序**，降低杀毒软件误报；
+> - 如需改回原版英文，直接双击 **`一键恢复英文.bat`** 即可无损还原。
 
 ## 目录结构
 
 ```
 VMware-Workstation-zh_CN/
+  一键汉化.bat          双击即用：自动识别 17.x / 26H1u1 并一键汉化（推荐）
+  一键恢复英文.bat      双击即用：一键还原到汉化前的英文原版状态
   17-official-zh_CN/   官方 17.6.4 简体中文资源（x86）+ 官方托盘程序
   full-zh_CN/          26H1u1 完整汉化（x64）+ 已汉化托盘程序
-  deploy.ps1           自动检测安装目录、选择汉化包和托盘、申请授权并部署
-  restore.ps1          选择备份并恢复到部署前的状态
+  deploy.ps1           部署脚本核心（支持 -Auto 自动模式、-WithTray 含托盘模式、交互模式）
+  restore.ps1          恢复脚本核心（支持 -Auto 自动恢复最新备份、交互模式）
   README.md
 ```
 
@@ -22,19 +36,20 @@ VMware-Workstation-zh_CN/
 
 `deploy.ps1` 会读取已安装的 `vmware.exe` 与汉化包中 `vmui-zh_CN.dll` 的 PE 架构，架构不一致时拒绝部署。主版本号不一致时需要手动确认；完整汉化包面向 26.x。
 
-## 使用方法
+## 进阶使用方法（命令行 / 可选替换中文托盘）
 
-1. 关闭 VMware Workstation 及所有虚拟机。
-2. 在本目录中打开 PowerShell 并运行：
+如果你需要手动指定选项，或希望同时替换中文托盘程序 `vmware-tray.exe`，可以在本目录打开 PowerShell 运行：
 
-   ```powershell
-   powershell -NoProfile -ExecutionPolicy Bypass -File ".\deploy.ps1"
-   ```
+```powershell
+# 一键汉化（默认仅语言包，不替换托盘）
+powershell -NoProfile -ExecutionPolicy Bypass -File ".\deploy.ps1" -Auto
 
-3. 确认自动检测到的安装目录。若检测失败，请手动输入包含 `vmware.exe` 的目录。
-4. 选择汉化包，兼容的包会标注“推荐”。
-5. 选择是否替换 `vmware-tray.exe`（完整汉化包默认替换，官方 17 包默认不替换）。
-6. 在 UAC 窗口中点击“是”，随后由提权子进程完成文件操作。
+# 一键汉化（同时替换中文托盘程序）
+powershell -NoProfile -ExecutionPolicy Bypass -File ".\deploy.ps1" -Auto -WithTray
+
+# 交互式手动选择模式
+powershell -NoProfile -ExecutionPolicy Bypass -File ".\deploy.ps1"
+```
 
 脚本会：
 
