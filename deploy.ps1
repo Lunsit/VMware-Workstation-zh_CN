@@ -233,8 +233,8 @@ function Get-PackageList {
         },
         [pscustomobject]@{
             Id = 'full'; Folder = 'full-zh_CN'; Title = '全汉化'
-            Description = '26H1u1 完整汉化（x64，含托盘补丁）'
-            ExpectMajor = 26; BuildHint = '25688693'; TrayDefault = $true
+            Description = '26H2 完整汉化（x64，含托盘补丁）'
+            ExpectMajor = 26; BuildHint = '25993741'; TrayDefault = $true
             Machine = 0; Available = $false; Status = ''
         }
     )
@@ -695,7 +695,7 @@ if ($Elevated) {
     exit $exitCode
 }
 
-Write-Title $(if ($Auto) { 'VMware Workstation 傻瓜式一键汉化（自动适配 17.x / 26H1u1）' } else { 'VMware Workstation 简体中文汉化部署' })
+Write-Title $(if ($Auto) { 'VMware Workstation 傻瓜式一键汉化（自动适配 17.x / 26H2）' } else { 'VMware Workstation 简体中文汉化部署' })
 Write-Host '本工具会自动安装简体中文资源，并将默认启动语言设为中文。' -ForegroundColor Gray
 Write-Host '部署前会自动备份原有文件，随时可双击“一键恢复英文.bat”或运行 restore.ps1 还原。' -ForegroundColor Gray
 
