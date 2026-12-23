@@ -695,7 +695,7 @@ if ($Elevated) {
     exit $exitCode
 }
 
-Write-Title $(if ($Auto) { 'VMware Workstation 傻瓜式一键汉化（自动适配 17.x / 26H2）' } else { 'VMware Workstation 简体中文汉化部署' })
+Write-Title $(if ($Auto) { 'VMware Workstation 一键汉化（自动适配 17.x / 26H2）' } else { 'VMware Workstation 简体中文汉化部署' })
 Write-Host '本工具会自动安装简体中文资源，并将默认启动语言设为中文。' -ForegroundColor Gray
 Write-Host '部署前会自动备份原有文件，随时可双击“一键恢复英文.bat”或运行 restore.ps1 还原。' -ForegroundColor Gray
 

@@ -1,29 +1,17 @@
-# VMware Workstation 简体中文汉化包（傻瓜式一键汉化）
+# VMware Workstation 简体中文汉化包
 
-为本地 VMware Workstation 一键部署简体中文界面，**自动识别 `17.x`（32位）与 `26.x`（64位，已验证 26H2 / 26.5.0）**并匹配对应汉化包，支持自动备份与一键恢复英文。
-
-## 🚀 零基础傻瓜式使用（双击即用，推荐）
-
-1. 关闭正在运行的虚拟机（如仅开了 VMware 主界面会自动安全关闭）。
-2. 点本页右上角绿色 **`<> Code` → `Download ZIP`** 下载并**完整解压**。
-3. **直接双击运行 `一键汉化.bat`**，在弹出的管理员权限（UAC）窗口点 **“是”**，等待 3 秒提示“部署成功”后重开 VMware 即可！
-
-> **为什么够傻瓜、够安全？**
-> - 自动查找安装路径，无需手动输入任何命令或路径；
-> - 自动读取 `vmware.exe` 的 32/64 位架构与版本号：**17.x（x86）自动选官方 17.6.4 包，26.x（x64）自动选 64 位完整汉化包**，防止混用失效；
-> - 一键模式默认仅写入 3 个纯语言资源文件、**保留官方原版签名托盘程序**，降低杀毒软件误报；
-> - 如需改回原版英文，直接双击 **`一键恢复英文.bat`** 即可无损还原。
+为本地 VMware Workstation 部署简体中文资源，支持自动备份与一键恢复。部署和恢复均自动申请管理员权限。
 
 ## 目录结构
 
 ```
 VMware-Workstation-zh_CN/
-  一键汉化.bat          双击即用：自动识别 17.x / 26H2 并一键汉化（推荐）
-  一键恢复英文.bat      双击即用：一键还原到汉化前的英文原版状态
+  一键汉化.bat          双击运行：自动检测并部署汉化（调用 deploy.ps1 -Auto）
+  一键恢复英文.bat      双击运行：一键还原到部署前状态（调用 restore.ps1 -Auto）
   17-official-zh_CN/   官方 17.6.4 简体中文资源（x86）+ 官方托盘程序
   full-zh_CN/          26H2 完整汉化（x64）+ 已汉化托盘程序
-  deploy.ps1           部署脚本核心（支持 -Auto 自动模式、-WithTray 含托盘模式、交互模式）
-  restore.ps1          恢复脚本核心（支持 -Auto 自动恢复最新成功备份、交互模式）
+  deploy.ps1           自动检测安装目录、选择汉化包和托盘、申请授权并部署
+  restore.ps1          选择备份并恢复到部署前的状态
   README.md
 ```
 
@@ -36,22 +24,36 @@ VMware-Workstation-zh_CN/
 
 `deploy.ps1` 会读取已安装的 `vmware.exe` 与汉化包中 `vmui-zh_CN.dll` 的 PE 架构，架构不一致时拒绝部署。主版本号不一致时交互模式需要手动确认，`-Auto` 模式直接中止；完整汉化包面向 26.x。
 
-`full-zh_CN` 现基于 26H2（26.5.0 build 25993741）构建；在 26H1u1 等旧构建上脚本会提示版本差异，如遇界面图片或文字异常，请改用对应历史版本的汉化包。
+在 26H1u1 等旧构建上脚本会提示版本差异，如遇界面图片或文字异常，请改用对应历史版本的汉化包。
 
-## 进阶使用方法（命令行 / 可选替换中文托盘）
+## 使用方法
 
-如果你需要手动指定选项，或希望同时替换中文托盘程序 `vmware-tray.exe`，可以在本目录打开 PowerShell 运行：
+### 双击运行（推荐）
 
-```powershell
-# 一键汉化（默认仅语言包，不替换托盘）
-powershell -NoProfile -ExecutionPolicy Bypass -File ".\deploy.ps1" -Auto
+关闭 VMware Workstation 及所有虚拟机，直接双击：
 
-# 一键汉化（同时替换中文托盘程序）
-powershell -NoProfile -ExecutionPolicy Bypass -File ".\deploy.ps1" -Auto -WithTray
+- `一键汉化.bat`：自动检测安装目录并部署汉化，在 UAC 窗口点击“是”即可；
+- `一键恢复英文.bat`：自动选择最新一次成功备份并还原。
 
-# 交互式手动选择模式
-powershell -NoProfile -ExecutionPolicy Bypass -File ".\deploy.ps1"
-```
+一键模式默认仅写入 3 个语言资源文件，保留官方原版签名托盘程序；如需同时替换中文托盘，请使用下方命令行方式加 `-WithTray`。
+
+### 命令行
+
+1. 关闭 VMware Workstation 及所有虚拟机。
+2. 在本目录中打开 PowerShell 并运行：
+
+   ```powershell
+   powershell -NoProfile -ExecutionPolicy Bypass -File ".\deploy.ps1" -Auto
+
+   # 交互式手动选择模式
+   powershell -NoProfile -ExecutionPolicy Bypass -File ".\deploy.ps1"
+
+   # 一键模式同时替换中文托盘
+   powershell -NoProfile -ExecutionPolicy Bypass -File ".\deploy.ps1" -Auto -WithTray
+   ```
+
+3. 交互模式下可确认安装目录、选择汉化包和是否替换 `vmware-tray.exe`。
+4. 在 UAC 窗口中点击“是”，随后由提权子进程完成文件操作。
 
 脚本会：
 
@@ -63,6 +65,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File ".\deploy.ps1"
 若在开始修改文件之后发生错误，脚本会自动回滚。
 
 ## 恢复
+
+双击 `一键恢复英文.bat`（等价于 `restore.ps1 -Auto`），或运行：
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File ".\restore.ps1"
