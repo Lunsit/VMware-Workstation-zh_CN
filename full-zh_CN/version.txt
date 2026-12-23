@@ -2,7 +2,7 @@ Package: full Simplified Chinese
 Version: VMware Workstation 26H2, 26.5.0 build-25993741
 Architecture: x64 (PE machine 0x8664)
 Files:
-  vmui-zh_CN.dll       17.6.4 official zh_CN resources transplanted onto the 26H1u1 x64 resource shell (26.5.0 vmui-ja only changed VERSION, still compatible)
+  vmui-zh_CN.dll       17.6.4 official zh_CN menus/dialogs on the 26.5.0 x64 resource shell (other resources/version from 26.5, all tagged 0x0804)
   vmappsdk-zh_CN.dll   17.6.4 official zh_CN resources transplanted onto the 26.5.0 x64 resource shell (includes RT_MENU 112 and RT_DIALOG 9020 fixes)
   vmware.vmsg          merged catalog for 26.5.0, 7413 keys (34 new keys translated, 16 updated)
   vmware-tray.exe      26.5.0 x64 tray with official 17.6.4 zh_CN resources patched into slot 1033

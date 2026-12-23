@@ -734,7 +734,7 @@ if ($Auto) {
     $selectedPackage = $packages[$defaultIndex - 1]
     $packageDir = Join-Path $ScriptRoot $selectedPackage.Folder
     $hasTray = Test-Path -LiteralPath (Join-Path $packageDir 'vmware-tray.exe') -PathType Leaf
-    $replaceTray = ($hasTray -and [bool]$WithTray)
+    $replaceTray = ($hasTray -and ([bool]$WithTray -or [bool]$selectedPackage.TrayDefault))
 
     Write-Host ''
     Write-Host ('自动匹配汉化包: {0}（{1}）' -f $selectedPackage.Title, $selectedPackage.Description) -ForegroundColor Green
