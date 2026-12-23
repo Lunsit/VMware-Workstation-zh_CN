@@ -739,7 +739,9 @@ if ($Auto) {
     Write-Host ''
     Write-Host ('自动匹配汉化包: {0}（{1}）' -f $selectedPackage.Title, $selectedPackage.Description) -ForegroundColor Green
     if ($selectedPackage.ExpectMajor -ne $appInfo.Major) {
-        Write-Host ('提示：该汉化包面向 {0}.x，当前安装为 {1}（架构均为 {2}，可兼容运行，个别新增界面可能保留英文）。' -f $selectedPackage.ExpectMajor, $appInfo.Version, (Get-ArchName $appInfo.Machine)) -ForegroundColor Yellow
+        Write-Host ('错误：当前安装为 {0}（{1}），自动匹配到的汉化包面向 {2}.x，主版本不一致，已中止（防止跨版本误装）。' -f $appInfo.Version, (Get-ArchName $appInfo.Machine), $selectedPackage.ExpectMajor) -ForegroundColor Red
+        Write-Host '如需强制部署，请去掉 -Auto 交互运行 deploy.ps1 手动选择汉化包。' -ForegroundColor Yellow
+        exit 1
     } elseif ($selectedPackage.BuildHint -and -not ([string]$appInfo.Version).Contains([string]$selectedPackage.BuildHint)) {
         Write-Host ('提示：该汉化包基于构建 {0}，当前安装为 {1}（架构一致，可正常使用）。' -f $selectedPackage.BuildHint, $appInfo.Version) -ForegroundColor Yellow
     }

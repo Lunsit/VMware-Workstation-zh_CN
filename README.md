@@ -23,7 +23,7 @@ VMware-Workstation-zh_CN/
   17-official-zh_CN/   官方 17.6.4 简体中文资源（x86）+ 官方托盘程序
   full-zh_CN/          26H1u1 完整汉化（x64）+ 已汉化托盘程序
   deploy.ps1           部署脚本核心（支持 -Auto 自动模式、-WithTray 含托盘模式、交互模式）
-  restore.ps1          恢复脚本核心（支持 -Auto 自动恢复最新备份、交互模式）
+  restore.ps1          恢复脚本核心（支持 -Auto 自动恢复最新成功备份、交互模式）
   README.md
 ```
 
@@ -34,7 +34,7 @@ VMware-Workstation-zh_CN/
 | `17-official-zh_CN` | VMware Workstation 17.x | x86 | 官方 17.6.4 托盘，可选替换 |
 | `full-zh_CN` | VMware Workstation 26.x（已验证 26H1u1 / 26.0.1 build 25688693） | x64 | 已汉化的 26H1u1 托盘，可选替换 |
 
-`deploy.ps1` 会读取已安装的 `vmware.exe` 与汉化包中 `vmui-zh_CN.dll` 的 PE 架构，架构不一致时拒绝部署。主版本号不一致时需要手动确认；完整汉化包面向 26.x。
+`deploy.ps1` 会读取已安装的 `vmware.exe` 与汉化包中 `vmui-zh_CN.dll` 的 PE 架构，架构不一致时拒绝部署。主版本号不一致时交互模式需要手动确认，`-Auto` 模式直接中止；完整汉化包面向 26.x。
 
 ## 进阶使用方法（命令行 / 可选替换中文托盘）
 

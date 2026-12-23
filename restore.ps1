@@ -453,8 +453,15 @@ if ($backupDirs.Count -eq 0) {
 
 $selected = $null
 if ($Auto) {
-    $selected = $backupDirs[0]
-    Write-Host "已自动选择最新备份: $($selected.Name)" -ForegroundColor Green
+    foreach ($dir in $backupDirs) {
+        $info = Read-ManifestFile (Join-Path $dir.FullName 'manifest.json')
+        if ([bool](Get-ObjValue $info 'success' $false)) { $selected = $dir; break }
+    }
+    if ($null -eq $selected) {
+        Write-Host '没有找到部署成功的备份，一键恢复已中止。请去掉 -Auto 交互运行 restore.ps1 选择备份。' -ForegroundColor Yellow
+        exit 1
+    }
+    Write-Host "已自动选择最新成功备份: $($selected.Name)" -ForegroundColor Green
 } else {
     Write-Host ''
     Write-Host '可用备份（最新在前）：'
@@ -491,7 +498,7 @@ $install = [string](Get-ObjValue $manifest 'installPath' '')
 if (-not (Test-VmwareInstallPath $install)) {
     Write-Host "备份记录的安装目录不可用: $install" -ForegroundColor Yellow
     if ($Auto) {
-        Write-Host '请运行 restore.ps1 手动指定安装目录。' -ForegroundColor Yellow
+        Write-Host '请去掉 -Auto 交互运行 restore.ps1 手动指定安装目录。' -ForegroundColor Yellow
         exit 1
     }
     $install = Read-InstallPathFromUser
@@ -509,7 +516,7 @@ Write-Host "备份目录: $($selected.FullName)"
 if ($backupVersion -and $backupVersion -ne $currentVersion) {
     Write-Host '注意：当前安装版本与备份时不一致。' -ForegroundColor Yellow
     if ($Auto) {
-        Write-Host '为避免误恢复跨版本文件，一键模式已中止。如需强制恢复请运行 restore.ps1。' -ForegroundColor Yellow
+        Write-Host '为避免误恢复跨版本文件，一键模式已中止。如需强制恢复，请去掉 -Auto 交互运行 restore.ps1。' -ForegroundColor Yellow
         exit 1
     }
     if (-not (Read-YesNo '仍要按该备份恢复吗？' $false)) { Write-Host '已取消。'; return }
