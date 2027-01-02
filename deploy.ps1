@@ -273,6 +273,7 @@ function Get-VmnetcfgPatchSpec {
     # 使其退回英文。修复方式: 将该处条件跳转改为 NOP, 使其正常查询语言表并返回 zh_CN;
     # 同时把 vmnetcfg.exe 对话框标题改为中文。补丁按原文件 SHA-256 精确锁定,
     # 哈希不匹配时跳过, 不做任何二进制修改。
+    # 方案参考已关闭的 PR #3 (26H2 初版), 本实现补充 26H1u1 规格与标题精确匹配校验。
     param([string]$PackageId)
     switch ($PackageId) {
         '26H1u1' {

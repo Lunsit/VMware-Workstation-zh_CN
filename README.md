@@ -88,6 +88,10 @@ powershell -NoProfile -ExecutionPolicy Bypass -File ".\restore.ps1"
 - 脚本适用于 Windows PowerShell 5.1，以 UTF-8（带 BOM）保存。
 - 已在 Windows 11（build 26100）x64、VMware Workstation 26H1u1（26.0.1 build 25688693）与 26H2（26.5.0 build 25993741）上测试。
 
+## 参考
+
+虚拟网络编辑器的汉化思路与 26H2 初始方案来自已关闭的 PR #3（@guangnx）：将 `vmwarebase.dll` 中 `Locale_GetUserLanguage` 的语言支持短路跳转改为 NOP，并替换 `vmnetcfg.exe` 窗口标题。本实现在此基础上补充了 26H1u1 补丁规格、标题的 NUL 精确匹配与数量校验，并在 26H1u1、26H2 上分别实测。
+
 ## 免责声明
 
 汉化资源提取或改编自 VMware Workstation 安装程序，版权归 VMware 所有。请在拥有合法授权的本地 VMware Workstation 上使用。本项目与 Broadcom、VMware 无关。
