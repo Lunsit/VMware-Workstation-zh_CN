@@ -6,6 +6,8 @@ param(
     [string]$ResultFile,
     [switch]$Auto,
     [switch]$WithTray,
+    [switch]$WithVmnetcfg,
+    [switch]$WithoutVmnetcfg,
     [switch]$DryRun
 )
 
@@ -265,6 +267,146 @@ function Get-PackageList {
     return $items
 }
 
+function Get-VmnetcfgPatchSpec {
+    # 虚拟网络编辑器 (vmnetcfg.exe) 的界面文本来自 vmware.vmsg 的 msg.vmnetcfg.* 词条,
+    # 词库中已有中文; 但 vmwarebase.dll 的 Locale_GetUserLanguage 对该进程短路返回空语言,
+    # 使其退回英文。修复方式: 将该处条件跳转改为 NOP, 使其正常查询语言表并返回 zh_CN;
+    # 同时把 vmnetcfg.exe 对话框标题改为中文。补丁按原文件 SHA-256 精确锁定,
+    # 哈希不匹配时跳过, 不做任何二进制修改。
+    # 方案参考已关闭的 PR #3 (26H2 初版), 本实现补充 26H1u1 规格与标题精确匹配校验。
+    param([string]$PackageId)
+    switch ($PackageId) {
+        '26H1u1' {
+            # 26H1u1 (26.0.1 build 25688693): Locale_GetUserLanguage 在 RVA 0x243B3A
+            # (文件偏移 0x242F3A) 的 je 跳转与 26H2 结构一致, 同样 6 字节 NOP 掉,
+            # 使中文走正常语言表查询路径; vmnetcfg.exe 中 4 处对话框标题精确替换。
+            return [pscustomobject]@{
+                PackageId = '26H1u1'
+                Files     = @(
+                    [pscustomobject]@{
+                        Name           = 'vmwarebase.dll'
+                        Kind           = 'BytePatch'
+                        Offset         = 0x242F3A
+                        OriginalBytes  = '0F84AD000000'
+                        PatchedBytes   = '909090909090'
+                        OriginalSha256 = 'C071CB126F64D4FA4D5F89F73E5E46D6632109C4439496D978DB0F9AC4A849A4'
+                        PatchedSha256  = 'D23D3F5996EC67471B928D776330630B74112495203B62DEC4022831066CD744'
+                    },
+                    [pscustomobject]@{
+                        Name               = 'vmnetcfg.exe'
+                        Kind               = 'TitlePatch'
+                        ExpectedTitleCount = 4
+                        OriginalSha256     = 'E7A9F27D18242853D916F9993EA0F7976110A62DF421D616FE205446C45097BC'
+                        PatchedSha256      = '699018BCD398B42C486995F4DDC84B29378EDF2D3BD635FE37141A65A531004D'
+                    }
+                )
+            }
+        }
+        '26H2' {
+            return [pscustomobject]@{
+                PackageId = '26H2'
+                Files     = @(
+                    [pscustomobject]@{
+                        Name           = 'vmwarebase.dll'
+                        Kind           = 'BytePatch'
+                        Offset         = 0x14364A
+                        OriginalBytes  = '0F84AD000000'
+                        PatchedBytes   = '909090909090'
+                        OriginalSha256 = 'A509567CE8F15324079B13FC30CF55B8897E5AD450F49A32C5A1F1ECC5EA84A5'
+                        PatchedSha256  = '115B1C1C3FC554B9DCACEEA3BE44887B84DF873E89BDE381C84C4B5245E3AC6C'
+                    },
+                    [pscustomobject]@{
+                        Name               = 'vmnetcfg.exe'
+                        Kind               = 'TitlePatch'
+                        ExpectedTitleCount = 4
+                        OriginalSha256     = 'A29663D0D41661E26CE5C2303E58C9F3307463435B9AD474763CCA2A3417C9D1'
+                        PatchedSha256      = 'A1D4A84F608905C942F818A581F2C8A4071F20461FB8FB2CBB4BEBBD0A8700D3'
+                    }
+                )
+            }
+        }
+        default { return $null }
+    }
+}
+
+function ConvertFrom-HexBytes {
+    param([string]$Hex)
+    $bytes = New-Object byte[] ($Hex.Length / 2)
+    for ($i = 0; $i -lt $bytes.Length; $i++) {
+        $bytes[$i] = [Convert]::ToByte($Hex.Substring($i * 2, 2), 16)
+    }
+    return $bytes
+}
+
+function New-VmnetcfgPatchedFile {
+    param($SpecFile, [string]$SourcePath, [string]$DestinationPath)
+    $bytes = [System.IO.File]::ReadAllBytes($SourcePath)
+    if ($SpecFile.Kind -eq 'BytePatch') {
+        $original = ConvertFrom-HexBytes $SpecFile.OriginalBytes
+        $patched = ConvertFrom-HexBytes $SpecFile.PatchedBytes
+        if ($SpecFile.Offset + $original.Length -gt $bytes.Length) {
+            throw "补丁偏移越界: $($SpecFile.Name)"
+        }
+        for ($i = 0; $i -lt $original.Length; $i++) {
+            if ($bytes[$SpecFile.Offset + $i] -ne $original[$i]) {
+                throw "补丁位置字节不匹配: $($SpecFile.Name)"
+            }
+            $bytes[$SpecFile.Offset + $i] = $patched[$i]
+        }
+    } elseif ($SpecFile.Kind -eq 'TitlePatch') {
+        # 带结尾 NUL 精确匹配完整对话框标题, 不误伤 "Virtual Network Editor Application"
+        $needle = [System.Text.Encoding]::Unicode.GetBytes('Virtual Network Editor' + [char]0)
+        $replacement = [System.Text.Encoding]::Unicode.GetBytes(('虚拟网络编辑器' + (' ' * 15)) + [char]0)
+        if ($needle.Length -ne $replacement.Length) { throw '标题替换长度不一致。' }
+        $count = 0
+        for ($i = 0; $i -le $bytes.Length - $needle.Length; $i++) {
+            $match = $true
+            for ($j = 0; $j -lt $needle.Length; $j++) {
+                if ($bytes[$i + $j] -ne $needle[$j]) { $match = $false; break }
+            }
+            if ($match) {
+                for ($j = 0; $j -lt $replacement.Length; $j++) {
+                    $bytes[$i + $j] = $replacement[$j]
+                }
+                $count++
+                $i += $needle.Length - 1
+            }
+        }
+        if ($count -ne [int]$SpecFile.ExpectedTitleCount) {
+            throw "虚拟网络编辑器标题数量不符: 期望 $($SpecFile.ExpectedTitleCount)，实际 $count"
+        }
+    } else {
+        throw "未知补丁类型: $($SpecFile.Kind)"
+    }
+    [System.IO.File]::WriteAllBytes($DestinationPath, $bytes)
+    if ((Get-Sha256 $DestinationPath) -ne $SpecFile.PatchedSha256) {
+        throw "补丁生成后校验失败: $($SpecFile.Name)"
+    }
+}
+
+function Stop-VmwareAuthService {
+    # vmware-authd.exe 常驻并映射 vmwarebase.dll, 替换前需停止授权服务
+    $service = Get-Service -Name 'VMAuthdService' -ErrorAction SilentlyContinue
+    if ($service -and $service.Status -eq 'Running') {
+        Stop-Service -Name 'VMAuthdService' -Force
+        Write-Log '已停止 VMware Authorization Service'
+        return $true
+    }
+    return $false
+}
+
+function Start-VmwareAuthService {
+    param([bool]$WasRunning)
+    if ($WasRunning) {
+        try {
+            Start-Service -Name 'VMAuthdService' -ErrorAction Stop
+            Write-Log '已重新启动 VMware Authorization Service'
+        } catch {
+            Write-Log "VMware Authorization Service 未能自动启动: $($_.Exception.Message)" 'WARN'
+        }
+    }
+}
+
 function Get-PrefEncoding {
     try { return [System.Text.Encoding]::GetEncoding(936) }
     catch { return [System.Text.Encoding]::Default }
@@ -366,6 +508,22 @@ function Invoke-Rollback {
             Copy-Item -LiteralPath $backupPath -Destination $target -Force
         } elseif (Test-Path -LiteralPath $target) {
             Remove-Item -LiteralPath $target -Force
+        }
+    }
+    $vmnetcfg = $Manifest['vmnetcfg']
+    if ($vmnetcfg -and [bool]$vmnetcfg['applied']) {
+        $authWasRunning = Stop-VmwareAuthService
+        try {
+            foreach ($entry in @($vmnetcfg['files'])) {
+                $target = Resolve-InstallChildPath -InstallPath $InstallPath -RelativePath ([string]$entry['target'])
+                $backupPath = Join-Path $BackupDir ([string]$entry['backup'])
+                if (-not (Test-Path -LiteralPath $backupPath -PathType Leaf)) {
+                    throw "虚拟网络编辑器备份缺失: $($entry['target'])"
+                }
+                Copy-Item -LiteralPath $backupPath -Destination $target -Force
+            }
+        } finally {
+            Start-VmwareAuthService -WasRunning $authWasRunning
         }
     }
     if ([bool]$Manifest['replaceTray']) {
@@ -484,6 +642,16 @@ function Invoke-ElevatedDeploy {
         }
     }
 
+    $patchVmnetcfg = [bool]$job.patchVmnetcfg
+    $vmnetcfgSpec = $null
+    if ($patchVmnetcfg) {
+        $vmnetcfgSpec = Get-VmnetcfgPatchSpec ([string]$job.packageId)
+        if ($null -eq $vmnetcfgSpec) { $patchVmnetcfg = $false }
+    }
+    if ($patchVmnetcfg -and @(Get-Process -Name vmnetcfg -ErrorAction SilentlyContinue).Count -gt 0) {
+        throw '虚拟网络编辑器正在运行，请关闭后重试。'
+    }
+
     $closeVmware = [bool]$job.closeVmware
     $running = @(Get-Process -Name vmware -ErrorAction SilentlyContinue)
     if ($running.Count -gt 0 -and -not $closeVmware) {
@@ -536,9 +704,11 @@ function Invoke-ElevatedDeploy {
         packageFolder      = $packageFolder
         packageTitle       = [string]$job.packageTitle
         replaceTray        = $replaceTray
+        patchVmnetcfg      = $patchVmnetcfg
         messagesDirExisted = [bool]$messagesDirExisted
         files              = @()
         tray               = $null
+        vmnetcfg           = $null
         preferences        = [ordered]@{
             path           = $prefsPath
             existed        = [bool]$prefInfo.Exists
@@ -602,9 +772,58 @@ function Invoke-ElevatedDeploy {
         $manifest['tray'] = $trayEntry
     }
 
+    $vmnetcfgEntries = @()
+    $vmnetcfgApplied = $false
+    $vmnetcfgSkippedReason = $null
+    if ($patchVmnetcfg) {
+        $patchedDir = Join-Path $backupDir 'patched'
+        New-Item -ItemType Directory -Path $patchedDir -Force | Out-Null
+        foreach ($specFile in $vmnetcfgSpec.Files) {
+            $target = Resolve-InstallChildPath -InstallPath $install -RelativePath $specFile.Name
+            if (-not (Test-Path -LiteralPath $target -PathType Leaf)) {
+                $vmnetcfgSkippedReason = "安装目录缺少 $($specFile.Name)"
+                break
+            }
+            $currentHash = Get-Sha256 $target
+            $alreadyPatched = ($currentHash -eq $specFile.PatchedSha256)
+            if (-not $alreadyPatched -and $currentHash -ne $specFile.OriginalSha256) {
+                $vmnetcfgSkippedReason = "$($specFile.Name) 的 SHA-256 与预期原文件不一致（版本可能不同）"
+                break
+            }
+            $backupRel = 'files\' + $specFile.Name
+            Copy-Item -LiteralPath $target -Destination (Join-Path $backupDir $backupRel) -Force
+            if ((Get-Sha256 (Join-Path $backupDir $backupRel)) -ne $currentHash) {
+                throw "虚拟网络编辑器备份校验失败: $($specFile.Name)"
+            }
+            if (-not $alreadyPatched) {
+                New-VmnetcfgPatchedFile -SpecFile $specFile -SourcePath $target `
+                    -DestinationPath (Join-Path $patchedDir $specFile.Name)
+            }
+            $vmnetcfgEntries += [ordered]@{
+                target         = $specFile.Name
+                backup         = $backupRel
+                originalSha256 = $currentHash
+                deployedSha256 = $null
+                alreadyPatched = [bool]$alreadyPatched
+            }
+        }
+        if ($vmnetcfgSkippedReason) {
+            Write-Log "跳过虚拟网络编辑器汉化: $vmnetcfgSkippedReason" 'WARN'
+            $vmnetcfgEntries = @()
+        } else {
+            $vmnetcfgApplied = $true
+        }
+        $manifest['vmnetcfg'] = [ordered]@{
+            applied       = [bool]$vmnetcfgApplied
+            skippedReason = $vmnetcfgSkippedReason
+            files         = $vmnetcfgEntries
+        }
+    }
+
     $manifestPath = Join-Path $backupDir 'manifest.json'
     ($manifest | ConvertTo-Json -Depth 10) | Set-Content -LiteralPath $manifestPath -Encoding UTF8
 
+    $authServiceStopped = $false
     try {
         if ($running.Count -gt 0) {
             Write-Log '正在结束 VMware Workstation 进程...' 'WARN'
@@ -652,6 +871,28 @@ function Invoke-ElevatedDeploy {
             Write-Log '已替换托盘程序 vmware-tray.exe'
         }
 
+        if ($vmnetcfgApplied) {
+            $authServiceStopped = Stop-VmwareAuthService
+            foreach ($entry in $vmnetcfgEntries) {
+                if ([bool]$entry['alreadyPatched']) {
+                    $entry['deployedSha256'] = $entry['originalSha256']
+                    Write-Log "$($entry['target']) 已是汉化补丁版，跳过"
+                    continue
+                }
+                $target = Resolve-InstallChildPath -InstallPath $install -RelativePath ([string]$entry['target'])
+                Copy-Item -LiteralPath (Join-Path $backupDir ('patched\' + [string]$entry['target'])) -Destination $target -Force
+                $specFile = $vmnetcfgSpec.Files | Where-Object { $_.Name -eq [string]$entry['target'] } | Select-Object -First 1
+                $deployedHash = Get-Sha256 $target
+                if ($deployedHash -ne $specFile.PatchedSha256) {
+                    throw "虚拟网络编辑器补丁写入校验失败: $($entry['target'])"
+                }
+                $entry['deployedSha256'] = $deployedHash
+                Write-Log "已汉化 $($entry['target'])"
+            }
+            Start-VmwareAuthService -WasRunning $authServiceStopped
+            $authServiceStopped = $false
+        }
+
         Set-PrefLocale -Path $prefsPath -Locale 'zh_CN' -Encoding $prefsEncoding
         $prefVerify = Get-PrefLocaleInfo -Path $prefsPath -Encoding $prefsEncoding
         if (-not $prefVerify.LocaleExisted -or $prefVerify.PreviousLocale -ne 'zh_CN') {
@@ -669,6 +910,7 @@ function Invoke-ElevatedDeploy {
             packageTitle  = [string]$job.packageTitle
             trayReplaced  = $replaceTray
             trayStopped   = $trayStopped
+            vmnetcfgPatched = $vmnetcfgApplied
             manifestPath  = $manifestPath
         }
         return 0
@@ -680,6 +922,8 @@ function Invoke-ElevatedDeploy {
             $message += ' 已自动回滚到部署前状态。'
         } catch {
             $message += " 自动回滚失败：$($_.Exception.Message) 请运行 restore.ps1 并选择备份目录 $backupDir"
+        } finally {
+            Start-VmwareAuthService -WasRunning $authServiceStopped
         }
         Write-ElevatedResult -Path $ResultPath -Ok $false -Message $message -Data @{ backupDir = $backupDir }
         return 1
@@ -771,6 +1015,19 @@ if ($Auto) {
     }
 }
 
+$vmnetcfgSpec = Get-VmnetcfgPatchSpec $selectedPackage.Id
+$patchVmnetcfg = $false
+if ($vmnetcfgSpec -and -not $WithoutVmnetcfg) {
+    if ($Auto) {
+        $patchVmnetcfg = $true
+    } else {
+        Write-Host ''
+        $patchVmnetcfg = Read-YesNo '是否同时汉化虚拟网络编辑器（对 vmwarebase.dll 做 6 字节补丁并改窗口标题，原文件会备份）？' $true
+    }
+} elseif ($WithVmnetcfg -and -not $vmnetcfgSpec) {
+    Write-Host '所选汉化包暂不支持虚拟网络编辑器汉化，将跳过。' -ForegroundColor Yellow
+}
+
 $closeVmware = $false
 $vmxCount = @(Get-Process -Name vmware-vmx -ErrorAction SilentlyContinue).Count
 $running = @(Get-Process -Name vmware -ErrorAction SilentlyContinue)
@@ -809,6 +1066,7 @@ Write-Host '即将执行：' -ForegroundColor Cyan
 Write-Host "  安装目录 : $($appInfo.Path)"
 Write-Host "  汉化包   : $($selectedPackage.Title)（$($selectedPackage.Description)）"
 Write-Host "  托盘程序 : $(if ($replaceTray) { '替换' } else { '保留官方原版' })"
+Write-Host "  虚拟网络编辑器 : $(if ($patchVmnetcfg) { '汉化（补丁 vmwarebase.dll 与 vmnetcfg.exe）' } else { '不修改' })"
 Write-Host "  备份位置 : $(Join-Path $ScriptRoot 'backup')\<时间戳>"
 if ($DryRun) {
     Write-Host ''
@@ -823,7 +1081,9 @@ $job = @{
     installPath   = $appInfo.Path
     packageFolder = $selectedPackage.Folder
     packageTitle  = $selectedPackage.Title
+    packageId     = $selectedPackage.Id
     replaceTray   = [bool]$replaceTray
+    patchVmnetcfg = [bool]$patchVmnetcfg
     closeVmware   = [bool]$closeVmware
     userAppData   = [string]$env:APPDATA
 }
@@ -841,6 +1101,7 @@ if ($null -ne $invokeResult.Result -and [bool]$invokeResult.Result.success) {
     Write-Host "  汉化包   : $($selectedPackage.Title)"
     Write-Host "  安装目录 : $($appInfo.Path)"
     Write-Host "  托盘程序 : $(if ($replaceTray) { '已替换' } else { '未替换' })"
+    Write-Host "  虚拟网络编辑器 : $(if ($patchVmnetcfg) { '已汉化（若原文件指纹不匹配则已自动跳过，见 deploy.log）' } else { '未修改' })"
     if ($data -and $data.backupDir) {
         Write-Host "  备份目录 : $($data.backupDir)"
         Write-Host '  如需还原，请运行 restore.ps1 并选择该备份。'
