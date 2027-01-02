@@ -294,7 +294,6 @@ function Get-VmnetcfgPatchSpec {
                     [pscustomobject]@{
                         Name               = 'vmnetcfg.exe'
                         Kind               = 'TitlePatch'
-                        ExactTitle         = $true
                         ExpectedTitleCount = 4
                         OriginalSha256     = 'E7A9F27D18242853D916F9993EA0F7976110A62DF421D616FE205446C45097BC'
                         PatchedSha256      = '699018BCD398B42C486995F4DDC84B29378EDF2D3BD635FE37141A65A531004D'
@@ -316,10 +315,11 @@ function Get-VmnetcfgPatchSpec {
                         PatchedSha256  = '115B1C1C3FC554B9DCACEEA3BE44887B84DF873E89BDE381C84C4B5245E3AC6C'
                     },
                     [pscustomobject]@{
-                        Name           = 'vmnetcfg.exe'
-                        Kind           = 'TitlePatch'
-                        OriginalSha256 = 'A29663D0D41661E26CE5C2303E58C9F3307463435B9AD474763CCA2A3417C9D1'
-                        PatchedSha256  = '0B4F220D2FEAF112A832B1CD2C697911FB023FA65A51ABC56BBEC6CAEF79E778'
+                        Name               = 'vmnetcfg.exe'
+                        Kind               = 'TitlePatch'
+                        ExpectedTitleCount = 4
+                        OriginalSha256     = 'A29663D0D41661E26CE5C2303E58C9F3307463435B9AD474763CCA2A3417C9D1'
+                        PatchedSha256      = 'A1D4A84F608905C942F818A581F2C8A4071F20461FB8FB2CBB4BEBBD0A8700D3'
                     }
                 )
             }
@@ -353,15 +353,9 @@ function New-VmnetcfgPatchedFile {
             $bytes[$SpecFile.Offset + $i] = $patched[$i]
         }
     } elseif ($SpecFile.Kind -eq 'TitlePatch') {
-        $needleText = 'Virtual Network Editor'
-        $replacementText = '虚拟网络编辑器' + (' ' * 15)
-        if ($SpecFile.PSObject.Properties['ExactTitle'] -and [bool]$SpecFile.ExactTitle) {
-            # 带结尾 NUL 精确匹配完整标题, 不误伤 "Virtual Network Editor Application"
-            $needleText += [char]0
-            $replacementText += [char]0
-        }
-        $needle = [System.Text.Encoding]::Unicode.GetBytes($needleText)
-        $replacement = [System.Text.Encoding]::Unicode.GetBytes($replacementText)
+        # 带结尾 NUL 精确匹配完整对话框标题, 不误伤 "Virtual Network Editor Application"
+        $needle = [System.Text.Encoding]::Unicode.GetBytes('Virtual Network Editor' + [char]0)
+        $replacement = [System.Text.Encoding]::Unicode.GetBytes(('虚拟网络编辑器' + (' ' * 15)) + [char]0)
         if ($needle.Length -ne $replacement.Length) { throw '标题替换长度不一致。' }
         $count = 0
         for ($i = 0; $i -le $bytes.Length - $needle.Length; $i++) {
@@ -377,8 +371,7 @@ function New-VmnetcfgPatchedFile {
                 $i += $needle.Length - 1
             }
         }
-        if ($count -eq 0) { throw "未找到虚拟网络编辑器标题: $($SpecFile.Name)" }
-        if ($SpecFile.PSObject.Properties['ExpectedTitleCount'] -and $count -ne [int]$SpecFile.ExpectedTitleCount) {
+        if ($count -ne [int]$SpecFile.ExpectedTitleCount) {
             throw "虚拟网络编辑器标题数量不符: 期望 $($SpecFile.ExpectedTitleCount)，实际 $count"
         }
     } else {
