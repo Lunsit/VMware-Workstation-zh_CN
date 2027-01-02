@@ -233,6 +233,28 @@ function Start-TrayIfNeeded {
     }
 }
 
+function Stop-VmwareAuthService {
+    $service = Get-Service -Name 'VMAuthdService' -ErrorAction SilentlyContinue
+    if ($service -and $service.Status -eq 'Running') {
+        Stop-Service -Name 'VMAuthdService' -Force
+        Write-Log '已停止 VMware Authorization Service'
+        return $true
+    }
+    return $false
+}
+
+function Start-VmwareAuthService {
+    param([bool]$WasRunning)
+    if ($WasRunning) {
+        try {
+            Start-Service -Name 'VMAuthdService' -ErrorAction Stop
+            Write-Log '已重新启动 VMware Authorization Service'
+        } catch {
+            Write-Log "VMware Authorization Service 未能自动启动: $($_.Exception.Message)" 'WARN'
+        }
+    }
+}
+
 function Invoke-ElevatedRestore {
     param([string]$JobPath, [string]$ResultPath)
     $job = (Get-Content -LiteralPath $JobPath -Raw -Encoding UTF8) | ConvertFrom-Json
@@ -283,6 +305,25 @@ function Invoke-ElevatedRestore {
             if ([string]::IsNullOrWhiteSpace($trayBackupRel)) { throw '备份清单缺少托盘程序文件记录。' }
             $trayBackupPath = Resolve-BackupChildPath -BackupDir $backupDir -RelativePath $trayBackupRel
             if (-not (Test-Path -LiteralPath $trayBackupPath -PathType Leaf)) { throw "托盘程序备份缺失: $trayBackupRel" }
+        }
+    }
+
+    $vmnetcfgEntry = Get-ObjValue $manifest 'vmnetcfg' $null
+    $vmnetcfgApplied = [bool](Get-ObjValue $vmnetcfgEntry 'applied' $false)
+    $vmnetcfgFiles = @()
+    if ($vmnetcfgApplied) {
+        $rawVmnetcfgFiles = Get-ObjValue $vmnetcfgEntry 'files' $null
+        if ($rawVmnetcfgFiles) { $vmnetcfgFiles = @($rawVmnetcfgFiles) }
+        foreach ($entry in $vmnetcfgFiles) {
+            $relative = [string](Get-ObjValue $entry 'target' '')
+            $null = Resolve-InstallChildPath -InstallPath $install -RelativePath $relative
+            $backupRel = [string](Get-ObjValue $entry 'backup' '')
+            if ([string]::IsNullOrWhiteSpace($backupRel)) { throw "备份清单缺少虚拟网络编辑器文件记录: $relative" }
+            $backupPath = Resolve-BackupChildPath -BackupDir $backupDir -RelativePath $backupRel
+            if (-not (Test-Path -LiteralPath $backupPath -PathType Leaf)) { throw "虚拟网络编辑器备份缺失: $backupRel" }
+        }
+        if (@(Get-Process -Name vmnetcfg -ErrorAction SilentlyContinue).Count -gt 0) {
+            throw '虚拟网络编辑器正在运行，请关闭后重试。'
         }
     }
 
@@ -367,6 +408,26 @@ function Invoke-ElevatedRestore {
             }
         }
 
+        $vmnetcfgRestored = $false
+        if ($vmnetcfgApplied -and $vmnetcfgFiles.Count -gt 0) {
+            $authWasRunning = Stop-VmwareAuthService
+            try {
+                foreach ($entry in $vmnetcfgFiles) {
+                    $relative = [string](Get-ObjValue $entry 'target' '')
+                    $target = Resolve-InstallChildPath -InstallPath $install -RelativePath $relative
+                    $backupRel = [string](Get-ObjValue $entry 'backup' '')
+                    $backupPath = Resolve-BackupChildPath -BackupDir $backupDir -RelativePath $backupRel
+                    Copy-Item -LiteralPath $backupPath -Destination $target -Force
+                    $expected = [string](Get-ObjValue $entry 'originalSha256' '')
+                    if ($expected -and (Get-Sha256 $target) -ne $expected) { throw "虚拟网络编辑器恢复校验失败: $relative" }
+                    Write-Log "已恢复 $relative"
+                }
+                $vmnetcfgRestored = $true
+            } finally {
+                Start-VmwareAuthService -WasRunning $authWasRunning
+            }
+        }
+
         $prefAction = '未修改'
         if ($pref -and -not [string]::IsNullOrWhiteSpace($prefsPath)) {
             $prefEncoding = Get-PrefEncoding
@@ -406,6 +467,7 @@ function Invoke-ElevatedRestore {
             removedFiles  = $removedCount
             trayRestored  = $trayRestored
             trayStopped   = $trayStopped
+            vmnetcfgRestored = $vmnetcfgRestored
             preferences   = $prefAction
         }
         return 0
@@ -545,11 +607,13 @@ if ($Auto) {
 }
 
 $replaceTray = [bool](Get-ObjValue $manifest 'replaceTray' $false)
+$vmnetcfgApplied = [bool](Get-ObjValue (Get-ObjValue $manifest 'vmnetcfg' $null) 'applied' $false)
 Write-Host ''
 Write-Host '即将恢复：'
 Write-Host "  安装目录 : $install"
 Write-Host "  备份目录 : $($selected.FullName)"
 Write-Host "  托盘程序 : $(if ($replaceTray) { '恢复部署前的文件' } else { '未由本工具修改' })"
+Write-Host "  虚拟网络编辑器 : $(if ($vmnetcfgApplied) { '恢复部署前的文件' } else { '未由本工具修改' })"
 Write-Host "  默认语言 : 恢复部署前的 pref.locale 设置"
 if ($DryRun) {
     Write-Host ''
